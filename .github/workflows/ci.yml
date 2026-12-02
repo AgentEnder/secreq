@@ -10,10 +10,13 @@ name: CI
 # suite and a Rust-only PR stops rebuilding the docs site. That is the whole of
 # the saving: this workspace has no Nx Cloud, so there is no remote cache and
 # nothing is reused between runs. Enabling one would make the cache do the rest.
-on:
-  push:
-    branches: [main]
-  pull_request:
+# Nx Cloud CI now runs CI for this repository, so this workflow no longer runs on its own.
+# To run it again on every change, restore the triggers below and remove `on: workflow_dispatch`.
+# on:
+#   push:
+#     branches: [main]
+#   pull_request:
+on: workflow_dispatch
 
 # One in-flight run per ref; a new push cancels the previous run.
 concurrency:
