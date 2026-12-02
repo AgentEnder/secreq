@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=https://cloud.nx.app/nx-cloud/static/schemas/workflow.schema.json
+# Built from what your GitHub Actions CI runs (.github/workflows/ci.yml, .github/workflows/preview-docs.yml).
+# Review the steps before merging.
+triggers:
+  pull-requests:
+    event: PR
+    branches: ['main']
+  pushes:
+    event: PUSH
+    branches: ['main']
+
+workflows:
+  main:
+    runs-on: linux-large-js
+    # Tasks run on this one machine, which fits most workspaces.
+    # For a large workspace, uncomment workers to add 3 more machines like this one.
+    # They start with every run: large runs can finish sooner, and runs usually use more credits.
+    # https://nx.dev/docs/reference/nx-cloud/ci-config#jobsjobworkers
+    # workers: 3
+    # Not carried over from GitHub Actions: actions (jdx/mise-action, Swatinem/rust-cache, dtolnay/rust-toolchain).
+    env:
+      NODE_VERSION: '26'
+      CARGO_TERM_COLOR: 'always'
+      RUSTFLAGS: '-D warnings'
+    steps:
+      # From .github/workflows/ci.yml (job checks)
+      - name: 'Run affected lint, format:check, test, typecheck, typecheck-docs, vale, audit'
+        script: |
+          pnpm exec nx affected -t lint format:check test typecheck typecheck-docs vale audit
+      # From .github/workflows/preview-docs.yml (job deploy-preview)
+      - name: 'Run build for docs-site'
+        script: |
+          pnpm exec nx run-many -t build -p docs-site
