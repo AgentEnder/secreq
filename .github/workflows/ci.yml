@@ -3,20 +3,16 @@ name: CI
 # Quality gates for a distributable build: formatting, lints (warnings are
 # errors), the test suite, prose, and the schema-drift guard
 # (tests/schema_drift.rs, run as part of `cargo test`). macOS and Linux are the
-# two first-class targets, so the job runs on both.
+# two first-class targets. Linux runs on Nx Cloud CI (.nx/pipelines/ci.yaml);
+# Nx Cloud has no macOS machines, so this workflow covers macOS.
 #
 # It is ONE job running `nx affected`, not a job per tool. What runs is decided
 # by the graph, so a docs-only PR stops paying for clippy and the Rust test
-# suite and a Rust-only PR stops rebuilding the docs site. That is the whole of
-# the saving: this workspace has no Nx Cloud, so there is no remote cache and
-# nothing is reused between runs. Enabling one would make the cache do the rest.
-# Nx Cloud CI now runs CI for this repository, so this workflow no longer runs on its own.
-# To run it again on every change, restore the triggers below and remove `on: workflow_dispatch`.
-# on:
-#   push:
-#     branches: [main]
-#   pull_request:
-on: workflow_dispatch
+# suite and a Rust-only PR stops rebuilding the docs site.
+on:
+  push:
+    branches: [main]
+  pull_request:
 
 # One in-flight run per ref; a new push cancels the previous run.
 concurrency:
@@ -34,38 +30,16 @@ jobs:
   # by hand as targets were added. `nx affected` already decides what runs, so
   # the job only has to provide a machine that can run all of it.
   #
-  # The matrix stays: macOS and Linux are both first-class targets for the
-  # crate. The JS and prose checks are repeated on macOS as a result, which
-  # costs a couple of seconds and buys not having to special-case them.
+  # The JS and prose checks repeat what Nx Cloud CI runs on Linux. That costs a
+  # couple of seconds and buys not having to special-case them.
   checks:
-    name: checks (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    name: checks (macos-latest)
+    runs-on: macos-latest
     steps:
       # `nx affected` diffs against the merge base, so it needs the history.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      # eframe/wgpu/winit pull in the wayland + xkbcommon stack; the wayland
-      # crates link the system library at build time. x11 and xkbcommon are
-      # dlopen'd at runtime, but the packages are installed anyway so the UI
-      # screenshot tests link — their CPU layout half runs here, and the wgpu
-      # half must at least compile. No-op on macOS, which uses native
-      # frameworks.
-      - name: Install Linux system dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwayland-dev \
-            libxkbcommon-dev \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev
 
       - name: Cache mise tools and rust toolchain
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -83,7 +57,7 @@ jobs:
       - name: Cache cargo registry and build artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.os }}
+          key: macos-latest
 
       - uses: pnpm/action-setup@v4
       - run: pnpm install --frozen-lockfile

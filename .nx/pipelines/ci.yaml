@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://cloud.nx.app/nx-cloud/static/schemas/workflow.schema.json
-# Built from what your GitHub Actions CI runs (.github/workflows/ci.yml, .github/workflows/preview-docs.yml).
-# Review the steps before merging.
+# Ported from .github/workflows/ci.yml and .github/workflows/preview-docs.yml.
+# Nx Cloud resolves the affected range itself, so nothing replaces nrwl/nx-set-shas.
 triggers:
   pull-requests:
     event: PR
@@ -9,25 +9,90 @@ triggers:
     event: PUSH
     branches: ['main']
 
+# The stock linux-*-js templates install Node only. This one adds the toolchain
+# pinned in mise.toml (Rust with clippy and rustfmt, Node, Vale) and the system
+# libraries the egui/wgpu crates link against.
+launch-templates:
+  linux-large-secreq:
+    resource-class: 'docker_linux_amd64/large'
+    image: 'ubuntu22.04-node24.14-v1'
+    init-steps:
+      - name: Checkout
+        uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml'
+
+      # The wayland crates link the system library at build time. x11 and
+      # xkbcommon are dlopen'd at runtime, but the UI screenshot tests still
+      # need them to link.
+      - name: Install Linux system dependencies
+        script: |
+          if [ "$(id -u)" = 0 ]; then SUDO=; else SUDO=sudo; fi
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends \
+            libwayland-dev \
+            libxkbcommon-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev
+
+      - name: Restore toolchain cache
+        uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/cache/main.yaml'
+        inputs:
+          key: '"mise-1" | mise.toml'
+          paths: |
+            ~/.local/share/mise/installs
+            ~/.rustup
+            ~/.cargo/bin
+          base-branch: 'main'
+
+      - name: Restore cargo cache
+        uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/cache/main.yaml'
+        inputs:
+          key: '"cargo-1" | Cargo.lock | mise.toml'
+          paths: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          base-branch: 'main'
+
+      - name: Restore node modules cache
+        uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/cache/main.yaml'
+        inputs:
+          key: 'pnpm-lock.yaml|patches/**'
+          paths: 'node_modules'
+          base-branch: 'main'
+
+      # Reads mise.toml and puts mise's shims on PATH for every later step.
+      - name: Install mise tools
+        uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/install-mise/main.yaml'
+
+      # Node 25+ ships without corepack, so pnpm is installed at the version
+      # package.json pins, then shimmed.
+      - name: Install pnpm
+        script: |
+          npm install -g "$(node -p "require('./package.json').packageManager")"
+          mise reshim
+
+      - name: Install node modules
+        uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/install-node-modules/main.yaml'
+
 workflows:
   main:
-    runs-on: linux-large-js
-    # Tasks run on this one machine, which fits most workspaces.
-    # For a large workspace, uncomment workers to add 3 more machines like this one.
-    # They start with every run: large runs can finish sooner, and runs usually use more credits.
-    # https://nx.dev/docs/reference/nx-cloud/ci-config#jobsjobworkers
-    # workers: 3
-    # Not carried over from GitHub Actions: actions (jdx/mise-action, Swatinem/rust-cache, dtolnay/rust-toolchain).
+    runs-on: linux-large-secreq
     env:
-      NODE_VERSION: '26'
       CARGO_TERM_COLOR: 'always'
       RUSTFLAGS: '-D warnings'
     steps:
-      # From .github/workflows/ci.yml (job checks)
+      # Vite's fixed-name output is byte-deterministic for identical sources.
+      # `git diff` catches stale tracked bytes; the status check catches a new
+      # untracked chunk the three-route server cannot serve.
+      - name: 'Check committed link client bundle is fresh'
+        script: |
+          pnpm --filter @secreq/link-ui run build
+          git diff --exit-code packages/secreq/dist/link-ui
+          test -z "$(git status --porcelain --untracked-files=all packages/secreq/dist/link-ui)"
       - name: 'Run affected lint, format:check, test, typecheck, typecheck-docs, vale, audit'
         script: |
           pnpm exec nx affected -t lint format:check test typecheck typecheck-docs vale audit
-      # From .github/workflows/preview-docs.yml (job deploy-preview)
       - name: 'Run build for docs-site'
         script: |
           pnpm exec nx run-many -t build -p docs-site
