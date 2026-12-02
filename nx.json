@@ -64,5 +64,7 @@
   "release": {
     "projects": ["secreq-rule"]
   },
-  "analytics": true
+  "analytics": true,
+  "nxCloudId": "6b1083b25e9202c81c8846e6",
+  "nxCloudUrl": "https://staging.nx.app"
 }
