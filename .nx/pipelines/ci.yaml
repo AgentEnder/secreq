@@ -62,8 +62,12 @@ launch-templates:
           base-branch: 'main'
 
       # Reads mise.toml and puts mise's shims on PATH for every later step.
+      # The step's default mise is too old to parse the `rust = { components }`
+      # table in mise.toml, so the version is pinned.
       - name: Install mise tools
         uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/install-mise/main.yaml'
+        inputs:
+          mise-version: 'v2026.11.6'
 
       # Node 25+ ships without corepack, so pnpm is installed at the version
       # package.json pins, then shimmed.
