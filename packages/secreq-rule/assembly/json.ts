@@ -7,32 +7,37 @@
 
 import { Caller, RuleCtx } from './ctx';
 
+// Strings are built as a list of slices joined once. The stub runtime never
+// frees, so appending one character at a time costs O(n²) memory, and a
+// ~9k-char argv overran the host's 64 MiB guest limit.
+
+/** The JSON escape for `c`, or `null` when `c` is copied through as-is. */
+function escapeFor(c: i32): string | null {
+  if (c == 0x22) return '\\"';
+  if (c == 0x5c) return '\\\\';
+  if (c == 0x08) return '\\b';
+  if (c == 0x09) return '\\t';
+  if (c == 0x0a) return '\\n';
+  if (c == 0x0c) return '\\f';
+  if (c == 0x0d) return '\\r';
+  if (c < 0x20) return '\\u' + c.toString(16).padStart(4, '0');
+  return null;
+}
+
 /** Escape `s` as a JSON string literal, including the surrounding quotes. */
 export function quoteJson(s: string): string {
-  let out = '"';
+  const parts: string[] = ['"'];
+  let start = 0;
   for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    if (c == 0x22) {
-      out += '\\"';
-    } else if (c == 0x5c) {
-      out += '\\\\';
-    } else if (c == 0x08) {
-      out += '\\b';
-    } else if (c == 0x09) {
-      out += '\\t';
-    } else if (c == 0x0a) {
-      out += '\\n';
-    } else if (c == 0x0c) {
-      out += '\\f';
-    } else if (c == 0x0d) {
-      out += '\\r';
-    } else if (c < 0x20) {
-      out += '\\u' + c.toString(16).padStart(4, '0');
-    } else {
-      out += String.fromCharCode(c);
-    }
+    const escaped = escapeFor(s.charCodeAt(i));
+    if (escaped === null) continue;
+    parts.push(s.substring(start, i));
+    parts.push(escaped);
+    start = i + 1;
   }
-  return out + '"';
+  parts.push(s.substring(start));
+  parts.push('"');
+  return parts.join('');
 }
 
 /** Recursive-descent parser over an already-decoded UTF-16 string. */
@@ -74,29 +79,32 @@ class Parser {
   parseString(): string {
     this.skipWs();
     this.expect(0x22); // `"`
-    let out = '';
+    const parts: string[] = [];
+    // Start of the current unescaped run. Surrogate pairs pass through the
+    // slice unharmed as two UTF-16 units.
+    let start = this.pos;
     while (true) {
       const c = this.peek();
-      this.pos++;
-      if (c == 0x22) return out;
-      if (c != 0x5c) {
-        // Not an escape: copy through (surrogate pairs pass unharmed as
-        // two UTF-16 units).
-        out += String.fromCharCode(c);
+      if (c != 0x22 && c != 0x5c) {
+        this.pos++;
         continue;
       }
+      parts.push(this.text.substring(start, this.pos));
+      this.pos++;
+      if (c == 0x22) return parts.join('');
       const e = this.peek();
       this.pos++;
-      if (e == 0x22) out += '"';
-      else if (e == 0x5c) out += '\\';
-      else if (e == 0x2f) out += '/';
-      else if (e == 0x62) out += '\b';
-      else if (e == 0x66) out += '\f';
-      else if (e == 0x6e) out += '\n';
-      else if (e == 0x72) out += '\r';
-      else if (e == 0x74) out += '\t';
-      else if (e == 0x75) out += String.fromCharCode(this.parseHex4());
+      if (e == 0x22) parts.push('"');
+      else if (e == 0x5c) parts.push('\\');
+      else if (e == 0x2f) parts.push('/');
+      else if (e == 0x62) parts.push('\b');
+      else if (e == 0x66) parts.push('\f');
+      else if (e == 0x6e) parts.push('\n');
+      else if (e == 0x72) parts.push('\r');
+      else if (e == 0x74) parts.push('\t');
+      else if (e == 0x75) parts.push(String.fromCharCode(this.parseHex4()));
       else this.fail('bad escape');
+      start = this.pos;
     }
   }
 

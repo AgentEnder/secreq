@@ -553,6 +553,41 @@ mod tests {
         );
     }
 
+    /// A ~22k-char argv, the size of a batched `gh api graphql` query, with
+    /// quotes and newlines so the guest's escape paths run on every line.
+    fn long_argv() -> String {
+        format!(
+            "gh api graphql -f query={}",
+            "{ repository(owner: \"nrwl\") { name } }\n".repeat(550)
+        )
+    }
+
+    #[test]
+    fn long_argv_fits_in_guest_memory() {
+        // The SDK must decode ctx strings in linear memory. Building them a
+        // character at a time costs O(n²) under the stub runtime, which never
+        // frees, and a ~9k argv already overran MAX_GUEST_MEMORY_BYTES.
+        let module = RuleModule::from_binary(ALWAYS_PASS).expect("load");
+        let argv = long_argv();
+        let c = ctx("gh", &argv, &[], "/x", &["GITHUB_TOKEN"]);
+        assert_eq!(module.evaluate(&c).expect("evaluate"), Decision::Pass);
+    }
+
+    #[test]
+    fn deny_echo_round_trips_a_long_argv() {
+        // Same budget on the way out: the echoed reason is re-escaped by the
+        // guest's `quoteJson`.
+        let module = RuleModule::from_binary(DENY_ECHO).expect("load");
+        let argv = long_argv();
+        let c = ctx("gh", &argv, &[], "/x", &["GITHUB_TOKEN"]);
+        assert_eq!(
+            module.evaluate(&c).expect("evaluate"),
+            Decision::Deny(format!(
+                "wrap=gh|argv={argv}|cwd=/x|callers=|secrets=GITHUB_TOKEN"
+            ))
+        );
+    }
+
     #[test]
     fn empty_callers_and_secrets_marshal_cleanly() {
         let module = RuleModule::from_binary(DENY_ECHO).expect("load");
