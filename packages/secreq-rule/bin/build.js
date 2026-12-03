@@ -21,6 +21,7 @@
 
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
+const { createRequire } = require('node:module');
 const path = require('node:path');
 
 function usage(msg) {
@@ -76,9 +77,11 @@ function importSpecifier(fromDir, to) {
 // relative specifier.
 function abiSpecifier(ruleDir, abiPath) {
   try {
-    const viaPackage = path.dirname(
-      require.resolve('secreq-rule/package.json', { paths: [ruleDir] }),
-    );
+    // Resolve as a file in the rule's directory would. This script's own
+    // `require` sits inside the secreq-rule package, and its `exports` map
+    // makes `secreq-rule/...` self-resolve there whatever `paths` says.
+    const ruleRequire = createRequire(path.join(ruleDir, 'rule.js'));
+    const viaPackage = path.dirname(ruleRequire.resolve('secreq-rule/package.json'));
     const thisPackage = path.join(__dirname, '..');
     if (fs.realpathSync(viaPackage) === fs.realpathSync(thisPackage)) {
       return 'secreq-rule/assembly/abi';
